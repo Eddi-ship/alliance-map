@@ -52,6 +52,20 @@ svg.drag{cursor:grabbing}
 .lbl .al{font-family:var(--font-ui);font-weight:700;font-variant-numeric:tabular-nums}
 .lbl.none{fill:var(--ink-none)}
 .focus .reg:not(.hit),.focus .lbl:not(.hit){opacity:.22}
+.find{position:relative;display:flex;gap:8px;align-items:center;margin:0}
+.find input{font:600 15px/1.2 var(--font-ui);color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 12px;width:min(260px,60vw)}
+.find input::-webkit-search-cancel-button{display:none}
+.find input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.find button{font:600 14px/1 var(--font-ui);color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;cursor:pointer}
+.find button:hover{border-color:var(--accent)}
+.find ul{position:absolute;left:0;top:calc(100% + 4px);z-index:5;margin:0;padding:4px;list-style:none;width:min(300px,80vw);background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px rgb(0 0 0 / .18)}
+.find li{display:flex;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:6px;cursor:pointer}
+.find li[aria-selected="true"],.find li:hover{background:color-mix(in oklab,var(--accent) 16%,transparent)}
+.find li span{color:var(--muted);font-size:.85rem;white-space:nowrap}
+.find .no{cursor:default;color:var(--muted)}
+.found .reg:not(.pick),.found .lbl:not(.pick){opacity:.55}
+.found #hl{stroke:#d62828;stroke-width:4;paint-order:stroke;filter:drop-shadow(0 0 1.5px #fff) drop-shadow(0 0 1.5px #fff)}
+#pin{pointer-events:none}
 .zoom{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:6px}
 .zoom button{width:36px;height:36px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--fg);font:600 18px/1 var(--font-ui);cursor:pointer}
 .zoom button:hover{border-color:var(--accent)}
@@ -89,7 +103,8 @@ h2{font-family:var(--font-serif);font-size:1.05rem;margin:0 0 10px;font-weight:7
 </style>
 <style id="alcss"></style>
 <div class="wrap">
-<header><h1>Alliance Map</h1><div class="meta" id="meta"></div></header>
+<header><h1>Alliance Map</h1><div class="meta" id="meta"></div>
+<form class="find" id="find" role="search" autocomplete="off"><input id="q" type="search" placeholder="Find a region, e.g. Tyras" aria-label="Find a region" role="combobox" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" spellcheck="false"><button type="button" id="qx" hidden>Clear</button><ul id="hits" role="listbox" hidden></ul></form></header>
 <div class="layout">
 <div class="mapcard" id="mapcard">
 <svg id="map" viewBox="0 0 937 900" role="img" aria-label="Map of alliance control by region"><defs id="defs">
@@ -185,7 +200,7 @@ function setFocus(a){
   document.querySelectorAll('.lg').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.a===a)));
   document.getElementById('clr').hidden=!a;
 }
-function render(){colours();paint();labels();legend();meta();if(sel)show(sel);else summary();setFocus(fa)}
+function render(){colours();paint();labels();legend();meta();if(sel)show(sel);else summary();setFocus(fa);if(typeof found!=='undefined'&&found)mark(found)}
 svg.querySelectorAll('.reg').forEach(p=>{
   p.setAttribute('tabindex','0');p.setAttribute('role','button');p.setAttribute('aria-label',p.dataset.n);
   p.addEventListener('pointerenter',()=>{if(!sel){show(p.dataset.n);setHL(p.dataset.n)}});
@@ -210,7 +225,49 @@ window.addEventListener('pointermove',e=>{if(!drag)return;const r=svg.getBoundin
   if(Math.abs(dx)+Math.abs(dy)>4){moved=true;svg.classList.add('drag')}
   if(moved){vb.x=drag.vx-dx/r.width*vb.w;vb.y=drag.vy-dy/r.height*vb.h;apply()}});
 window.addEventListener('pointerup',()=>{drag=null;svg.classList.remove('drag');setTimeout(()=>moved=false,0)});
+// 📍 Find a region: a pin and a red edge, the rest a little paler – the whole map stays in view.
+const q=document.getElementById('q'),hits=document.getElementById('hits'),qx=document.getElementById('qx');
+const fold=s=>String(s).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z ]/g,'').trim();
+const lev=(a,b)=>{let p=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=b.length;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return p[b.length]};
+let list=[],at=0,found=null;
+function search(t){
+  t=fold(t);if(!t)return [];const all=Object.keys(REG);
+  const rank=n=>{const f=fold(n);return f===t?0:f.startsWith(t)?1:f.split(' ').some(w=>w.startsWith(t))?2:f.includes(t)?3:9};
+  const r=all.map(n=>[n,rank(n)]).filter(x=>x[1]<9).sort((a,b)=>a[1]-b[1]||a[0].localeCompare(b[0])).map(x=>x[0]);
+  if(r.length||t.length<4)return r.slice(0,7);
+  return all.map(n=>[n,lev(fold(n),t)]).filter(x=>x[1]<=2).sort((a,b)=>a[1]-b[1]).map(x=>x[0]).slice(0,4);
+}
+function drop(){
+  list=search(q.value);at=0;qx.hidden=!q.value&&!found;const open=!!q.value.trim()&&q.value!==found;
+  hits.hidden=!open;q.setAttribute('aria-expanded',String(open));
+  hits.innerHTML=list.length?list.map((n,i)=>{const d=DATA.regions[n]||{};return '<li role="option" id="hit'+i+'" aria-selected="'+(i===0)+'" data-n="'+esc(n)+'">'+esc(n)+'<span>'+esc(d.al?d.al+' '+Math.round(d.pct)+'%':'')+'</span></li>'}).join(''):'<li class="no">No region with that name</li>';
+  if(open&&list.length)q.setAttribute('aria-activedescendant','hit0');else q.removeAttribute('aria-activedescendant');
+}
+function move(d){if(!list.length)return;at=(at+d+list.length)%list.length;[...hits.children].forEach((e,i)=>e.setAttribute('aria-selected',String(i===at)));q.setAttribute('aria-activedescendant','hit'+at)}
+function mark(n){
+  found=n;svg.classList.toggle('found',!!n);const old=document.getElementById('pin');if(old)old.remove();
+  svg.querySelectorAll('.reg,.lbl').forEach(e=>e.classList.toggle('pick',e.dataset.n===n));
+  if(!n)return;
+  const r=REG[n],y=r.y-(DATA.regions[n]&&DATA.regions[n].al?17:12)*r.s,g=document.createElementNS(NS,'g');g.id='pin';
+  g.innerHTML='<path d="M'+r.x+' '+y+' l-11 -21 a13.5 13.5 0 1 1 22 0 z" fill="#d62828" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/><circle cx="'+r.x+'" cy="'+(y-29)+'" r="5" fill="#fff"/>';
+  svg.appendChild(g);
+}
+function go(n){
+  if(!REG[n])return;setFocus(null);sel=n;show(n);setHL(n);mark(n);q.value=n;hits.hidden=true;qx.hidden=false;q.setAttribute('aria-expanded','false');vb={x:0,y:0,w:W0,h:H0};apply();
+  try{history.replaceState(null,'','?region='+encodeURIComponent(n))}catch(e){}
+}
+function clearFind(){mark(null);sel=null;summary();setHL(null);q.value='';hits.hidden=true;qx.hidden=true;try{history.replaceState(null,'',location.pathname)}catch(e){}}
+q.addEventListener('input',()=>{if(!q.value&&found){clearFind();return}drop()});
+q.addEventListener('focus',()=>{if(q.value&&q.value!==found)drop()});
+q.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){e.preventDefault();move(1)}else if(e.key==='ArrowUp'){e.preventDefault();move(-1)}else if(e.key==='Escape'){hits.hidden=true}});
+document.getElementById('find').addEventListener('submit',e=>{e.preventDefault();if(list[at]){go(list[at]);q.blur()}});
+hits.addEventListener('pointerdown',e=>{const li=e.target.closest('li[data-n]');if(li){e.preventDefault();go(li.dataset.n);q.blur()}});
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('#find'))hits.hidden=true});
+qx.addEventListener('click',()=>{clearFind();q.focus()});
+// Another region pressed on the map: the pin goes with the search.
+svg.addEventListener('click',()=>{if(found&&sel!==found){const s=sel;mark(null);q.value='';qx.hidden=true;if(s){show(s);setHL(s)}}});
 render();
+{const w=new URLSearchParams(location.search).get('region'),n=w&&search(w)[0];if(n)go(n)}
 fetch('data.json?'+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject()).then(d=>{if(d&&d.regions&&d.alliances){DATA=d;render()}}).catch(()=>{});
 </script>
 
